@@ -1,5 +1,5 @@
 {
-const APP_VER = '2026-12-17 · 2';
+const APP_VER = '2026-12-17 · 4';
 const { SPECIES, GROUPS, PLAN, ACT, PARTS, SYM, DIS } = DATA;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -102,13 +102,47 @@ function openSheet(html, onReady) {
   $('sheetHost').querySelector('.sheetbg').onclick = e => { if (e.target.classList.contains('sheetbg')) closeSheet(); };
   onReady && onReady($('sheetHost').querySelector('.sheet'));
 }
-function closeSheet(fromPop) { stopRec(); if (!$('sheetHost').innerHTML) return; $('sheetHost').innerHTML = ''; if (!fromPop) history.back(); }
+function closeSheet(fromPop) { stopRec(); const shEl = $('sheetHost').querySelector('.sheet'); if (shEl && shEl.__stopV) shEl.__stopV(); if (!$('sheetHost').innerHTML) return; $('sheetHost').innerHTML = ''; if (!fromPop) history.back(); }
 
 /* ---------- кое е по план сега ---------- */
 const curM = () => new Date().getMonth() + 1;
-function stagesFor(month) { const out = []; for (const g of myGroups()) for (const s of PLAN[g]) if (s.m.includes(month)) out.push({ ...s, g }); return out; }
+function stagesFor(month) {
+  const out = [];
+  for (const g of myGroups()) for (const s of PLAN[g]) if (s.m.includes(month)) {
+    // еднакви пръскания за различни дървета се показват заедно („След листопада — меден препарат“)
+    const same = out.find(o => o.phase === s.phase && o.with === s.with && !mine[s.id] && !mine[o.id]);
+    if (same) { same.gs.push(g); for (const v of s.vs.split(/,\s*/)) if (!same.vsl.some(x => x.toLowerCase() === v.toLowerCase())) same.vsl.push(v); same.vs = same.vsl.map((x, i) => i ? x.replace(/^[А-Я](?=[а-я])/, c => c.toLowerCase()) : x).join(', '); }
+    else out.push({ ...s, g, gs: [g], vsl: s.vs.split(/,\s*/) });
+  }
+  return out;
+}
 function actsFor(month) { const gs = myGroups(); return ACT[month].filter(([, g]) => !g.length || g.some(x => gs.includes(x))).map(([t]) => t); }
 const mTags = m => m.map(x => `<span class="tag m${x === curM() ? ' cur' : ''}">${MONS[x - 1]}</span>`).join('');
+
+/* ---------- варианти на препаратите ---------- */
+const pShort = p => p.name.split(' (')[0];
+const optChips = (st, g) => { const ids = PROD.optsFor(st, g); return ids.length ? `<div class="opts">${ids.map(id => `<button class="opt" data-pid="${id}">${esc(pShort(PROD.byId(id)))}</button>`).join('')}</div>` : ''; };
+document.addEventListener('click', e => { const b = e.target.closest('.opt[data-pid]'); if (b) { e.stopPropagation(); prodSheet(b.dataset.pid, b.closest('[data-stg]') ? b.closest('[data-stg]').dataset.stg : ''); } });
+function prodSheet(id, stg) {
+  const p = PROD.byId(id); if (!p) return;
+  const [g, sid] = (stg || '|').split('|'); const st = g && PLAN[g] ? PLAN[g].find(x => x.id === sid) : null;
+  openSheet(`<div class="pd"><h2>${esc(p.name)}</h2><div class="ex">Например: ${esc(p.ex)}</div>
+    <div class="blk"><b>Какво е</b>${esc(p.type)}. ${esc(p.act)}</div>
+    <div class="blk"><b>Срещу</b>${esc(p.vs)}</div>
+    <div class="blk"><b>Колко</b>${esc(p.dose)}</div>
+    <div class="blk"><b>При какви условия</b><ul>${p.cond.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>
+    <div class="blk bee"><b>Пчели</b>${esc(p.bees)}</div>
+    <div class="blk"><b>Карантинен срок</b>${esc(p.phi)}</div>
+    <p class="tip" style="margin:4px 2px 0">Дозата и карантинният срок на етикета на конкретния продукт са меродавни. Използвай само разрешени в България препарати.</p>
+    <div class="row"><button class="btn pri" id="pUse">Запиши пръскане с това</button><button class="btn ghost" id="pClose">Затвори</button></div></div>`, () => {
+    $('pClose').onclick = () => closeSheet();
+    $('pUse').onclick = () => { closeSheet(); setTimeout(() => entryForm(null, { type: 'spr', product: p.ex.split(',')[0].replace(/\s*\(.*$/, '').trim(), trees: st ? treesOfGroup(g).map(t => t.id) : [], against: st ? st.vs.replace(/[А-Я]{4,}/g, w => w.toLowerCase()) : '' }), 50); };
+  });
+}
+function stageHTML(s, withOpts = true) {
+  const lbl = (s.gs || [s.g]).map(groupLabel).join(', ');
+  return `<div class="pl" data-stg="${s.g}|${s.id}"><b>💧 ${esc(lbl)}: ${esc(s.phase)}</b><div class="vs">Срещу: ${esc(s.vs)}</div><div class="w">С: ${esc(mine[s.id] || s.with)}</div>${withOpts ? optChips(s, s.g) : ''}</div>`;
+}
 
 /* ---------- ДНЕВНИК ---------- */
 const TYPE = { spr: 'Пръскане', act: 'Дейност', obs: 'Наблюдение' };
@@ -156,9 +190,16 @@ function rHome() {
   if (myTrees) {
     const st = stagesFor(curM()), ac = actsFor(curM());
     h += `<div class="card now"><h3>Сега е време за (${MON[curM() - 1]})</h3>`;
-    h += st.length ? st.map(s => `<div class="pl"><b>💧 ${esc(groupLabel(s.g))}: ${esc(s.phase)}</b><div class="vs">Срещу: ${esc(s.vs)}</div><div class="w">С: ${esc(mine[s.id] || s.with)}</div></div>`).join('') : '<div class="pl"><b>Няма пръскания по програмата този месец.</b></div>';
-    if (ac.length) h += `<div class="pl"><b>✂️ Дейности</b>${ac.slice(0, 4).map(t => `<div class="w">• ${esc(t)}</div>`).join('')}</div>`;
-    h += `<div class="row"><button class="btn sm" id="toPlan">Цялата програма</button></div></div>`;
+    h += st.length ? st.map(x => stageHTML(x)).join('') : '<div class="pl"><b>Няма пръскания по програмата този месец.</b></div>';
+    if (ac.length) h += `<div class="pl"><b>✂️ Дейности</b>${ac.map(t => `<div class="w">• ${esc(t)}</div>`).join('')}</div>`;
+    h += `<p class="tip" style="margin-top:8px">Натисни препарат, за да видиш колко и при какви условия се пръска.</p></div>`;
+    // останалите 11 месеца
+    h += '<div class="dayh">Следващите месеци</div><div class="months">';
+    for (let i = 1; i < 12; i++) {
+      const mn = (curM() - 1 + i) % 12 + 1, s2 = stagesFor(mn), a2 = actsFor(mn);
+      h += `<details class="mon" data-mn="${mn}"><summary><span><span style="text-transform:capitalize">${MON[mn - 1]}</span> <small>· ${s2.length} ${s2.length === 1 ? 'пръскане' : 'пръскания'} · ${a2.length} ${a2.length === 1 ? 'дейност' : 'дейности'}</small></span><span class="tag">${i === 1 ? 'следващ' : '+' + i}</span></summary><div class="inner"></div></details>`;
+    }
+    h += '</div>';
   }
   const used = [...new Set(entries.flatMap(e => e.trees))];
   if (used.length > 1) h += `<div class="chips" style="margin:4px 0 4px"><button class="chip${filt === 'all' ? ' on' : ''}" data-f="all">Всички</button>${used.map(id => `<button class="chip${filt === id ? ' on' : ''}" data-f="${id}">${esc(treeName(id))}</button>`).join('')}</div>`;
@@ -171,10 +212,63 @@ function rHome() {
   v.querySelectorAll('[data-new]').forEach(b => b.onclick = () => entryForm(null, { type: b.dataset.new }));
   v.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filt = b.dataset.f; rHome(); });
   if ($('more')) $('more').onclick = () => { showN += 40; rHome(); };
-  if ($('toPlan')) $('toPlan').onclick = () => go('plan');
+  v.querySelectorAll('details[data-mn]').forEach(d => d.addEventListener('toggle', () => {
+    if (!d.open || d.dataset.done) return; d.dataset.done = 1; const mn = +d.dataset.mn, s2 = stagesFor(mn), a2 = actsFor(mn);
+    d.querySelector('.inner').innerHTML = (s2.length ? s2.map(x => stageHTML(x)).join('') : '<div class="pl"><b>Няма пръскания по програмата.</b></div>') + (a2.length ? `<div class="pl"><b>✂️ Дейности</b>${a2.map(t => `<div class="w">• ${esc(t)}</div>`).join('')}</div>` : '');
+  }));
   if ($('saveT')) { bindPicker(v);
     $('saveT').onclick = () => { const s = [...v.querySelectorAll('#tp .chip.on')].map(b => b.dataset.t); if (!s.length) { toast('Избери поне едно.'); return; } myTrees = s; LS.set('trees', myTrees); render(); }; }
   bindEnts(v);
+}
+
+/* ---------- разбиране на диктовката: „пръсках крушите Попска с Шампион 30 грама на 10 литра срещу струпясване, карантинен срок 14 дни“ ---------- */
+const TSTEM = { yab: 'ябълк', kru: 'круш', dyu: 'дюл', pra: 'праск', nek: 'нектар', kai: 'кайси', che: 'череш', vis: 'вишн', sli: 'слив', ore: 'орех', les: 'лешни', kes: 'кестен', bad: 'бадем', mus: 'мушмул', smo: 'смокин', hur: 'райск', loz: 'лоз' };
+const ACT_RE = [[/резит|рязах|подрязах|кастрих/, 'Резитба'], [/торих|торене|натор/, 'Торене'], [/полях|поливах|полив/, 'Поливане'], [/брах|обрах|беритб|набрах|гроздобер/, 'Беритба'], [/присад|окулир/, 'Присаждане'], [/окопах|окопаване|прекопах/, 'Окопаване'], [/засадих|засаждане|посадих/, 'Засаждане'], [/варос|варосах/, 'Варосване'], [/прореди|прореждане/, 'Прореждане на плодовете']];
+const NUMW = { 'един': 1, 'една': 1, 'едно': 1, 'два': 2, 'две': 2, 'три': 3, 'четири': 4, 'пет': 5, 'шест': 6, 'седем': 7, 'осем': 8, 'девет': 9, 'десет': 10, 'петнайсет': 15, 'петнадесет': 15, 'двайсет': 20, 'двадесет': 20, 'трийсет': 30, 'тридесет': 30, 'четирийсет': 40, 'петдесет': 50, 'сто': 100 };
+function parseSpoken(raw) {
+  let t = ' ' + raw.toLowerCase().replace(/[„“"]/g, '') + ' ';
+  for (const [w, n] of Object.entries(NUMW)) t = t.replace(new RegExp('(?<![\\p{L}])' + w + '(?![\\p{L}])', 'gu'), String(n));
+  t = t.replace(/(\d),(\d)/g, '$1.$2');
+  const r = { trees: [], vars: [] }, used = [];
+  const take = m => { if (m) used.push(m[0]); return m; };
+  // дата
+  if (/(?<![\p{L}])завчера/u.test(t)) { r.date = addDays(iso(new Date()), -2); used.push('завчера'); }
+  else if (/(?<![\p{L}])вчера/u.test(t)) { r.date = addDays(iso(new Date()), -1); used.push('вчера'); }
+  else if (/(?<![\p{L}])днес/u.test(t)) { used.push('днес'); }
+  // вид запис
+  if (/пръск|напръск|третир/.test(t)) r.type = 'spr';
+  else { const a = ACT_RE.find(([re]) => re.test(t)); if (a) { r.type = 'act'; r.activity = a[1]; } else if (/видях|забелязах|има |болест|нападнат|петна|въшки/.test(t)) r.type = 'obs'; }
+  // дръвчета и сортове
+  for (const tr of allTrees()) {
+    const st = TSTEM[tr.id] || tr.name.toLowerCase().slice(0, Math.max(4, tr.name.length - 2));
+    if (new RegExp('(?<![\\p{L}])' + st, 'u').test(t)) r.trees.push(tr.id);
+    for (const v of vars[tr.id] || []) {
+      const vs = v.toLowerCase().split(/\s+/)[0]; const key = vs.length > 5 ? vs.slice(0, vs.length - 1) : vs;
+      if (new RegExp('(?<![\\p{L}])' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'u').test(t)) { r.vars.push(tr.id + '|' + v); if (!r.trees.includes(tr.id)) r.trees.push(tr.id); }
+    }
+  }
+  // карантинен срок
+  let m = take(t.match(/карантин\S*\s*(?:срок\S*)?\s*(?:от\s*)?(\d+)\s*(?:дни|дена|ден)?/)) || take(t.match(/(\d+)\s*дни\s*карантин\S*(?:\s*срок)?/));
+  if (m) r.phi = m[1];
+  // доза
+  m = take(t.match(/(\d+(?:\.\d+)?)\s*(грама|гр\.?|г|милилитра|мл|килограма|кг|литра|л|процента|%)(?=[\s.,])(?:\s*(?:на|в|за)\s*(\d+(?:\.\d+)?)?\s*(литра|литър|л|декар|дка)(?=[\s.,]))?/));
+  if (m) {
+    const U = { 'грама': 'г', 'гр': 'г', 'гр.': 'г', 'г': 'г', 'милилитра': 'мл', 'мл': 'мл', 'килограма': 'кг', 'кг': 'кг', 'литра': 'л', 'л': 'л', 'процента': '%', '%': '%' };
+    r.dose = m[1].replace('.', ',') + (U[m[2]] === '%' ? '%' : ' ' + U[m[2]]) + (m[4] ? ' на ' + (m[3] ? m[3].replace('.', ',') + ' ' : '') + (/декар|дка/.test(m[4]) ? 'дка' : 'л') : '');
+  }
+  // срещу какво
+  m = take(t.match(/(?:срещу|против)\s+(.+?)(?=\s*(?:[,.;]|карантин|\d|(?<![\p{L}])(?:със?|на|в)\s|$))/u));
+  if (m) r.against = m[1].trim();
+  // препарат — познат от справочника или думите след „с/със“
+  const names = PROD.P.flatMap(p => p.ex.split(/,\s*/).map(x => x.replace(/\s*\(.*$/, '').trim())).filter(Boolean);
+  const known = names.find(n => t.includes(' ' + n.toLowerCase().split(' ')[0]));
+  if (known) { r.product = known; used.push(known.toLowerCase().split(' ')[0]); }
+  else if (/син камък|бордолез/.test(t)) r.product = 'Бордолезов разтвор';
+  else { m = t.match(/(?<![\p{L}])(?:със|с)\s+(.+?)(?=\s*(?:[,.;]|\d|срещу|против|карантин|(?<![\p{L}])на\s|$))/u); if (m && m[1].length > 1) { r.product = m[1].trim().replace(/^./, c => c.toUpperCase()); used.push(m[0]); } }
+  // наблюдение: какво е забелязал
+  if (r.type === 'obs') { const d = DIS.find(x => x.name.toLowerCase().replace(/\(.*?\)/g, '').split(/\s+/).filter(w => w.length >= 5 && !/^(по|на)$/.test(w)).some(w => t.includes(w.slice(0, Math.max(5, w.length - 2))))); if (d) r.disease = d.name; }
+  r.raw = raw.trim();
+  return r;
 }
 
 /* ---------- форма за запис ---------- */
@@ -185,6 +279,7 @@ function entryForm(e, pre = {}) {
   let photoBlob = pre.photoBlob || null;
   const disList = '<datalist id="dl-dis">' + DIS.map(d => `<option value="${esc(d.name)}">`).join('') + '</datalist>';
   openSheet(`<h2>${isNew ? 'Нов запис' : 'Запис'}</h2>
+    ${SR ? `<button type="button" class="vbtn" id="fVoice">${MIC}<span>Диктувай записа</span></button><div class="vtx" id="fVtx">Кажи напр.: „Пръсках крушите Попска и Уилямс с Шампион 30 грама на 10 литра срещу струпясване, карантинен срок 14 дни“</div>` : ''}
     <div class="seg" id="fType">${Object.keys(TYPE).map(k => `<button type="button" data-k="${k}" class="${e.type === k ? 'on' : ''}">${TYPE[k]}</button>`).join('')}</div>
     <div class="f"><label>Дата</label><input type="date" id="fDate" value="${e.date}"></div>
     <div class="f"><label>Дръвчета</label>${treePicker(e.trees, true)}</div>
@@ -212,6 +307,36 @@ function entryForm(e, pre = {}) {
       sh.querySelectorAll('#vp .chip').forEach(b => b.onclick = () => b.classList.toggle('on'));
     };
     bindPicker(sh, drawV); drawV();
+    // диктовка на целия запис — попълва полетата сама
+    const setType = k => { e.type = k; sh.querySelectorAll('#fType button').forEach(x => x.classList.toggle('on', x.dataset.k === k)); showType(); };
+    const applyVoice = txt => {
+      const r = parseSpoken(txt);
+      if (r.type) setType(r.type);
+      if (r.date) $('fDate').value = r.date;
+      if (r.trees.length) { sh.querySelectorAll('#tp .chip[data-t]').forEach(b => { if (r.trees.includes(b.dataset.t)) { b.classList.add('on'); b.classList.remove('hide'); } }); drawV(); r.vars.forEach(k => { const c = sh.querySelector(`#vp .chip[data-v="${k.replace(/"/g, '\\"')}"]`); if (c) c.classList.add('on'); }); drawV(); }
+      if (r.product) $('fProd').value = r.product;
+      if (r.dose) $('fDose').value = r.dose;
+      if (r.against) $('fAg').value = r.against;
+      if (r.phi) $('fPhi').value = r.phi;
+      if (r.activity) $('fAct').value = r.activity;
+      if (r.disease) $('fDis').value = r.disease;
+      if (e.type !== 'spr' || (!r.product && !r.against)) { const n = $('fNote'); if (!n.value.includes(r.raw)) n.value = (n.value ? n.value + ' ' : '') + r.raw.replace(/^./, c => c.toUpperCase()); }
+    };
+    if ($('fVoice')) {
+      let said = '', vrec = null;
+      const vb = $('fVoice'), stopV = () => { if (vrec) { try { vrec.stop(); } catch (x) {} } vrec = null; vb.classList.remove('rec'); vb.querySelector('span').textContent = 'Диктувай записа'; };
+      vb.onclick = () => {
+        if (vrec) { stopV(); return; }
+        stopRec(); said = ''; vrec = new SR(); vrec.lang = 'bg-BG'; vrec.continuous = true; vrec.interimResults = true;
+        vb.classList.add('rec'); vb.querySelector('span').textContent = 'Слушам… натисни за край'; $('fVtx').textContent = '';
+        vrec.onresult = ev => { let fin = '', tmp = ''; for (let i = 0; i < ev.results.length; i++) { const x = ev.results[i][0].transcript; if (ev.results[i].isFinal) fin += x + ' '; else tmp += x; }
+          $('fVtx').textContent = (fin + tmp).trim(); if (fin.trim() && fin.trim() !== said) { said = fin.trim(); applyVoice(said); } };
+        vrec.onerror = ev => { if (ev.error === 'not-allowed') toast('Разреши микрофона за сайта.'); else if (ev.error === 'network') toast('За диктовка трябва интернет.'); };
+        vrec.onend = () => stopV();
+        try { vrec.start(); } catch (x) { stopV(); }
+      };
+      sh.__stopV = stopV;
+    }
     const prev = $('fPrev');
     if (photoBlob) { prev.src = URL.createObjectURL(photoBlob); prev.classList.remove('hide'); }
     else if (e.photo) phURL(e.photo).then(u => { if (u) { prev.src = u; prev.classList.remove('hide'); } });
@@ -253,7 +378,7 @@ function rCal() {
     <div class="legend"><span><i class="d-spr"></i>пръскане</span><span><i class="d-act"></i>дейност</span><span><i class="d-obs"></i>наблюдение</span></div></div>
     <div class="dayh">${nice(selDay)}</div>${dl.map(entHTML).join('') || '<div class="empty" style="padding:10px">Няма записи за този ден.</div>'}
     <div class="row" style="margin-bottom:14px"><button class="btn pri" id="addD">+ Добави за този ден</button></div>
-    ${st.length ? `<div class="card"><h3>По програмата през ${MON[m]}</h3>${st.map(s => `<div class="pl"><b>${esc(groupLabel(s.g))}: ${esc(s.phase)}</b><div class="vs">Срещу: ${esc(s.vs)}</div><div class="w">С: ${esc(mine[s.id] || s.with)}</div></div>`).join('')}</div>` : ''}`;
+    ${st.length ? `<div class="card"><h3>По програмата през ${MON[m]}</h3>${st.map(x => stageHTML(x)).join('')}</div>` : ''}`;
   $('pm').onclick = () => { calM = new Date(y, m - 1, 1); rCal(); };
   $('nm').onclick = () => { calM = new Date(y, m + 1, 1); rCal(); };
   v.querySelectorAll('.day[data-d]').forEach(b => b.onclick = () => { selDay = b.dataset.d; rCal(); });
@@ -268,8 +393,8 @@ function rPlan() {
   let h = `<div class="seg"><button data-s="spr" class="${planSeg === 'spr' ? 'on' : ''}">Пръскания</button><button data-s="act" class="${planSeg === 'act' ? 'on' : ''}">Дейности</button></div>`;
   if (planSeg === 'spr') {
     h += `<div class="chips" style="margin-bottom:12px">${gs.map(g => `<button class="chip${g === planG ? ' on' : ''}" data-g="${g}">${esc(groupLabel(g))}</button>`).join('')}</div>`;
-    h += PLAN[planG].map(s => `<div class="stage${s.m.includes(curM()) ? ' cur' : ''}"><div>${mTags(s.m)}</div><div class="ph">${esc(s.phase)}</div>
-      <dl><dt>Срещу</dt><dd>${esc(s.vs)}</dd><dt>С какво</dt><dd>${esc(s.with)}</dd><dt>Колко</dt><dd>${esc(s.dose)}</dd>${s.note ? `<dt>Важно</dt><dd>${esc(s.note)}</dd>` : ''}</dl>
+    h += PLAN[planG].map(s => `<div class="stage${s.m.includes(curM()) ? ' cur' : ''}" data-stg="${planG}|${s.id}"><div>${mTags(s.m)}</div><div class="ph">${esc(s.phase)}</div>
+      <dl><dt>Срещу</dt><dd>${esc(s.vs)}</dd><dt>С какво</dt><dd>${esc(s.with)}${optChips(s, planG)}</dd><dt>Колко</dt><dd>${esc(s.dose)}</dd>${s.note ? `<dt>Важно</dt><dd>${esc(s.note)}</dd>` : ''}</dl>
       ${mine[s.id] ? `<div class="mine"><b>Моят препарат и доза:</b> ${esc(mine[s.id])}</div>` : ''}
       <div class="row"><button class="btn sm" data-mine="${s.id}">${mine[s.id] ? 'Промени моя' : 'Моят препарат'}</button><button class="btn sm pri" data-do="${s.id}">Отбележи пръскане</button></div></div>`).join('');
     h += `<p class="tip" style="margin:6px 2px 14px">Програмата е ориентировъчна — фазата зависи от сорта и времето. Използвай само разрешени в България препарати, дозата и карантинният срок са на етикета. Не пръскай с инсектициди по време на цъфтеж — пазим пчелите.</p>`;
