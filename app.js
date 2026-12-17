@@ -1,5 +1,5 @@
 {
-const APP_VER = '2026-12-17 · 4';
+const APP_VER = '2026-12-17 · 5';
 const { SPECIES, GROUPS, PLAN, ACT, PARTS, SYM, DIS } = DATA;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -106,16 +106,7 @@ function closeSheet(fromPop) { stopRec(); const shEl = $('sheetHost').querySelec
 
 /* ---------- кое е по план сега ---------- */
 const curM = () => new Date().getMonth() + 1;
-function stagesFor(month) {
-  const out = [];
-  for (const g of myGroups()) for (const s of PLAN[g]) if (s.m.includes(month)) {
-    // еднакви пръскания за различни дървета се показват заедно („След листопада — меден препарат“)
-    const same = out.find(o => o.phase === s.phase && o.with === s.with && !mine[s.id] && !mine[o.id]);
-    if (same) { same.gs.push(g); for (const v of s.vs.split(/,\s*/)) if (!same.vsl.some(x => x.toLowerCase() === v.toLowerCase())) same.vsl.push(v); same.vs = same.vsl.map((x, i) => i ? x.replace(/^[А-Я](?=[а-я])/, c => c.toLowerCase()) : x).join(', '); }
-    else out.push({ ...s, g, gs: [g], vsl: s.vs.split(/,\s*/) });
-  }
-  return out;
-}
+function stagesFor(month) { const out = []; for (const g of myGroups()) for (const s of PLAN[g]) if (s.m.includes(month)) out.push({ ...s, g }); return out; }
 function actsFor(month) { const gs = myGroups(); return ACT[month].filter(([, g]) => !g.length || g.some(x => gs.includes(x))).map(([t]) => t); }
 const mTags = m => m.map(x => `<span class="tag m${x === curM() ? ' cur' : ''}">${MONS[x - 1]}</span>`).join('');
 
@@ -279,7 +270,7 @@ function entryForm(e, pre = {}) {
   let photoBlob = pre.photoBlob || null;
   const disList = '<datalist id="dl-dis">' + DIS.map(d => `<option value="${esc(d.name)}">`).join('') + '</datalist>';
   openSheet(`<h2>${isNew ? 'Нов запис' : 'Запис'}</h2>
-    ${SR ? `<button type="button" class="vbtn" id="fVoice">${MIC}<span>Диктувай записа</span></button><div class="vtx" id="fVtx">Кажи напр.: „Пръсках крушите Попска и Уилямс с Шампион 30 грама на 10 литра срещу струпясване, карантинен срок 14 дни“</div>` : ''}
+    ${SR ? `<div class="vwrap"><button type="button" class="vbtn" id="fVoice" aria-label="Диктувай записа">${MIC}</button><div class="vlbl" id="fVlbl">Диктувай записа</div></div><div class="vtx" id="fVtx">Кажи напр.: „Пръсках крушите Попска и Уилямс с Шампион 30 грама на 10 литра срещу струпясване, карантинен срок 14 дни“</div>` : ''}
     <div class="seg" id="fType">${Object.keys(TYPE).map(k => `<button type="button" data-k="${k}" class="${e.type === k ? 'on' : ''}">${TYPE[k]}</button>`).join('')}</div>
     <div class="f"><label>Дата</label><input type="date" id="fDate" value="${e.date}"></div>
     <div class="f"><label>Дръвчета</label>${treePicker(e.trees, true)}</div>
@@ -324,11 +315,11 @@ function entryForm(e, pre = {}) {
     };
     if ($('fVoice')) {
       let said = '', vrec = null;
-      const vb = $('fVoice'), stopV = () => { if (vrec) { try { vrec.stop(); } catch (x) {} } vrec = null; vb.classList.remove('rec'); vb.querySelector('span').textContent = 'Диктувай записа'; };
+      const vb = $('fVoice'), stopV = () => { if (vrec) { try { vrec.stop(); } catch (x) {} } vrec = null; vb.classList.remove('rec'); $('fVlbl').textContent = 'Диктувай записа'; };
       vb.onclick = () => {
         if (vrec) { stopV(); return; }
         stopRec(); said = ''; vrec = new SR(); vrec.lang = 'bg-BG'; vrec.continuous = true; vrec.interimResults = true;
-        vb.classList.add('rec'); vb.querySelector('span').textContent = 'Слушам… натисни за край'; $('fVtx').textContent = '';
+        vb.classList.add('rec'); $('fVlbl').textContent = 'Слушам… натисни за край'; $('fVtx').textContent = '';
         vrec.onresult = ev => { let fin = '', tmp = ''; for (let i = 0; i < ev.results.length; i++) { const x = ev.results[i][0].transcript; if (ev.results[i].isFinal) fin += x + ' '; else tmp += x; }
           $('fVtx').textContent = (fin + tmp).trim(); if (fin.trim() && fin.trim() !== said) { said = fin.trim(); applyVoice(said); } };
         vrec.onerror = ev => { if (ev.error === 'not-allowed') toast('Разреши микрофона за сайта.'); else if (ev.error === 'network') toast('За диктовка трябва интернет.'); };
